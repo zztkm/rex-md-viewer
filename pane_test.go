@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,15 +21,21 @@ type fakeRexState struct {
 	SplitArgs      []string
 }
 
-func TestFakeRexProcess(t *testing.T) {
-	if os.Getenv("REX_MD_TEST_HELPER") != "1" {
-		return
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "-S" && os.Getenv("REX_MD_TEST_HELPER") == "1" {
+		fakeRexProcess(os.Args[1:])
 	}
-	args := os.Args
-	for len(args) > 0 && args[0] != "--" {
-		args = args[1:]
+	os.Exit(m.Run())
+}
+
+func fakeRexName() string {
+	if runtime.GOOS == "windows" {
+		return "rex.exe"
 	}
-	args = args[1:]
+	return "rex"
+}
+
+func fakeRexProcess(args []string) {
 	if len(args) < 7 {
 		os.Exit(9)
 	}
@@ -53,6 +60,13 @@ func TestFakeRexProcess(t *testing.T) {
 		}
 		return ""
 	}
+	session := os.Getenv("REX_SESSION")
+	if session == "" {
+		session = os.Getenv("REX_BLOCK")
+	}
+	if value("-s") != session {
+		os.Exit(9)
+	}
 	if os.Getenv("REX_MD_TEST_FAIL") == args[0] || os.Getenv("REX_MD_TEST_FAIL") == strings.Join(args[:min(2, len(args))], " ") {
 		fmt.Fprintln(os.Stderr, "simulated connection failure")
 		os.Exit(1)
@@ -67,8 +81,14 @@ func TestFakeRexProcess(t *testing.T) {
 		token := strings.TrimPrefix(label, "mdv:")
 		dir, _ := stateDir()
 		os.MkdirAll(dir, 0700)
-		data, _ := json.Marshal(paneReady{Block: id, Token: token, PID: 4321})
-		os.WriteFile(readyPath(dir, token), data, 0600)
+		for i, arg := range args {
+			if arg == "--" && i+5 < len(args) && args[i+2] == "_pane" &&
+				args[i+3] == token && args[i+4] == dir && args[i+5] == "view" {
+				data, _ := json.Marshal(paneReady{Block: id, Token: token, PID: 4321})
+				os.WriteFile(readyPath(dir, token), data, 0600)
+				break
+			}
+		}
 		writeState()
 		if os.Getenv("REX_MD_TEST_FAIL") == "split-after-create" {
 			os.Exit(1)
@@ -79,7 +99,7 @@ func TestFakeRexProcess(t *testing.T) {
 		case "ls":
 			json.NewEncoder(os.Stdout).Encode(map[string]any{"blocks": state.Blocks})
 		case "call":
-			exe, _ := os.Executable()
+			exe := os.Getenv("REX_MD_TEST_EXE")
 			json.NewEncoder(os.Stdout).Encode(map[string]any{"last_exit": nil, "foreground": map[string]any{"pid": 4321, "path": exe}})
 		case "move":
 			fmt.Print("{}")
@@ -110,11 +130,10 @@ func setupFakeRex(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No user input is interpolated in this test wrapper; the executable is quoted.
-	wrapper := "#!/bin/sh\nexec " + strconv.Quote(exe) + " -test.run=^TestFakeRexProcess$ -- \"$@\"\n"
-	if err = os.WriteFile(filepath.Join(dir, "rex"), []byte(wrapper), 0700); err != nil {
+	if err = os.Link(exe, filepath.Join(dir, fakeRexName())); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("REX_MD_TEST_EXE", exe)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state home"))
 	t.Setenv("REX_SERVER", "unix:///fake rex.sock")
@@ -139,7 +158,8 @@ func readFakeState(t *testing.T, path string) fakeRexState {
 }
 func TestPaneConcurrentReuseAndHide(t *testing.T) {
 	path := setupFakeRex(t)
-	file := "/tmp/日本語 ' ${x}; $(no).md"
+	t.Setenv("REX_SESSION", "") // Recent Rex versions set only REX_BLOCK.
+	file := filepath.Join(t.TempDir(), "日本語 ' ${x}; $(no).md")
 	o := options{file: file, ratio: 40, theme: "dark", scale: 1}
 	var wg sync.WaitGroup
 	outs := make([]bytes.Buffer, 3)

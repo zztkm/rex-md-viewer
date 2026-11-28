@@ -21,6 +21,7 @@ type options struct {
 	inPlace, below                  bool
 	ratio, width                    int
 	scale                           float64
+	pane                            paneLaunch
 }
 
 const scaleEnv = "REX_MD_VIEWER_SCALE"
@@ -131,6 +132,14 @@ func run(args []string, out io.Writer) error {
 		fmt.Fprint(out, help)
 		return usagef("specify a command")
 	}
+	var pane paneLaunch
+	if args[0] == "_pane" {
+		if len(args) < 4 || !validToken(args[1]) || !filepath.IsAbs(args[2]) || args[3] != "view" || os.Getenv("REX_BLOCK") == "" {
+			return usagef("invalid viewer pane launch")
+		}
+		pane = paneLaunch{token: args[1], dir: args[2]}
+		args = args[3:]
+	}
 	switch args[0] {
 	case "--help", "-h", "help":
 		fmt.Fprint(out, help)
@@ -170,6 +179,10 @@ func run(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		o.pane = pane
+		if pane.token != "" && !o.inPlace {
+			return usagef("viewer pane launch requires --in-place")
+		}
 		// Resolve font paths before passing them to a new pane.
 		for _, p := range []*string{&o.font, &o.bold} {
 			if *p != "" {
@@ -183,7 +196,12 @@ func run(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fonts, err := loadFonts(o.font, o.bold)
+		bodyPref, boldPref := os.Getenv(fontEnv), os.Getenv(boldFontEnv)
+		if pane.token != "" {
+			// Use the caller's resolved preferences, not the server's environment.
+			bodyPref, boldPref = "", ""
+		}
+		fonts, err := loadFontsWithPreferences(o.font, o.bold, bodyPref, boldPref)
 		if err != nil {
 			return err
 		}

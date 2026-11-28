@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestLinkViewerHelper(t *testing.T) {
 		}
 		size = terminalSize{dimensions[0], dimensions[1], dimensions[2], dimensions[3]}
 	} else {
-		size, err = getSize(int(os.Stdin.Fd()))
+		size, err = getSize(int(os.Stdout.Fd()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,6 +97,9 @@ func TestLinkViewerHelper(t *testing.T) {
 }
 
 func TestLinkViewerTerminalIntegration(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the Unix PTY API")
+	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is needed for the PTY integration test")

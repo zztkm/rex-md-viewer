@@ -193,9 +193,16 @@ func TestRenderProtectsInputAndAliases(t *testing.T) {
 	dir := t.TempDir()
 	input := filepath.Join(dir, "doc.md")
 	os.WriteFile(input, []byte("# safe"), 0600)
-	aliases := []string{input, filepath.Join(dir, "symlink"), filepath.Join(dir, "hardlink")}
-	os.Symlink(input, aliases[1])
-	os.Link(input, aliases[2])
+	hardlink, symlink := filepath.Join(dir, "hardlink"), filepath.Join(dir, "symlink")
+	if err := os.Link(input, hardlink); err != nil {
+		t.Fatal(err)
+	}
+	aliases := []string{input, hardlink}
+	if err := os.Symlink(input, symlink); err == nil {
+		aliases = append(aliases, symlink)
+	} else {
+		t.Logf("cannot create symlink: %v", err)
+	}
 	for _, output := range aliases {
 		if err := renderFile(options{file: input, output: output, width: 100, theme: "light", scale: 1}, []byte("# safe"), fonts); err == nil {
 			t.Fatalf("overwrote %s", output)

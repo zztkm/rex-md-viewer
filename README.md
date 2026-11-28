@@ -9,14 +9,27 @@ Inspired by: https://github.com/almonk/rexpad.git
 Building requires Go 1.27 or later.
 Displaying previews requires a terminal that supports the Kitty Graphics Protocol. Split-pane previews use Rex and the `rex` CLI.
 A font that supports Japanese is also required to display Japanese text.
-The initial release has been tested in Rex on macOS.
+The viewer supports Rex on macOS and Windows.
 No browser, web server, or Node.js is required.
 
 ```bash
 go install github.com/zztkm/rex-md-viewer@latest
 ```
 
-Add the `go install` destination (usually `~/go/bin`) to your `PATH`.
+Add the install directory to your `PATH`. It is usually `~/go/bin` on macOS/Linux and `%USERPROFILE%\go\bin` on Windows.
+
+### Windows
+
+To build and try the viewer from this repository, run these commands in PowerShell inside Rex:
+
+```powershell
+go build -o .\bin\rex-md-viewer.exe .
+.\bin\rex-md-viewer.exe view .\testdata\sample.md
+.\bin\rex-md-viewer.exe hide .\testdata\sample.md
+```
+
+`view --in-place` also works. If your terminal does not support the Kitty Graphics Protocol, use Rex or generate a PNG with `render -o preview.png FILE`.
+Clicking links to open them in a browser is not supported on Windows.
 
 ## Usage
 
@@ -96,7 +109,7 @@ An invalid path explicitly provided through a CLI option, however, results in an
 Relative paths are resolved against the caller's working directory, and the resolved settings are passed to the split-pane viewer.
 To change the fonts of an existing viewer, close it with `hide` and reopen it.
 
-Characters missing from the primary font are rendered using per-character fallbacks to Japanese fonts in known locations, such as Noto Sans JP, Hiragino on macOS, and Noto Sans CJK on Linux.
+Characters missing from the primary font are rendered using per-character fallbacks to Japanese fonts in known locations, such as Noto Sans JP, Hiragino on macOS, Noto Sans CJK on Linux, and Meiryo or Yu Gothic on Windows.
 If neither the primary nor fallback fonts can render a kanji, hiragana, or katakana character, the viewer reports an error with font configuration instructions.
 English documents can therefore be displayed using only the bundled Go fonts, but Japanese documents require a Japanese font.
 Japanese fonts are not bundled. Only Go Regular, Go Bold, and Go Mono for ASCII characters in code are included.

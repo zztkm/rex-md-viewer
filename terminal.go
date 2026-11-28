@@ -12,12 +12,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -27,14 +27,13 @@ const terminalColorQuery = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;4;?\x1b\\"
 type terminalSize struct{ cols, rows, width, height int }
 
 func getSize(fd int) (terminalSize, error) {
-	ws, err := unix.IoctlGetWinsize(fd, unix.TIOCGWINSZ)
+	s, err := terminalDimensions(fd)
 	if err != nil {
 		return terminalSize{}, err
 	}
-	if ws.Col == 0 || ws.Row < 3 {
+	if s.cols < 1 || s.rows < 3 {
 		return terminalSize{}, fmt.Errorf("terminal must have at least 1 column and 3 rows")
 	}
-	s := terminalSize{int(ws.Col), int(ws.Row), int(ws.Xpixel), int(ws.Ypixel)}
 	if s.width == 0 {
 		s.width = s.cols * 8
 	}
@@ -140,31 +139,6 @@ func (d *inputDecoder) feed(data []byte) []inputEvent {
 	return events
 }
 
-func pollInput(fd int, decoder *inputDecoder, timeout int) ([]inputEvent, error) {
-	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-	_, err := unix.Poll(fds, timeout)
-	if errors.Is(err, unix.EINTR) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if fds[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
-		return nil, io.EOF
-	}
-	if fds[0].Revents&unix.POLLIN == 0 {
-		return nil, nil
-	}
-	buf := make([]byte, 4096)
-	n, err := unix.Read(fd, buf)
-	if err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		return nil, io.EOF
-	}
-	return decoder.feed(buf[:n]), nil
-}
 func parseColorReply(s string) (int, color.RGBA, bool) {
 	parts := strings.Split(s, ";")
 	code, raw := 0, ""
@@ -269,12 +243,13 @@ func view(o options, initial []byte, fonts *fontSet) error {
 
 func viewWithOpener(o options, initial []byte, fonts *fontSet, openURL func(context.Context, string) error) error {
 	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
+	outputFD := int(os.Stdout.Fd())
+	if !term.IsTerminal(fd) || !term.IsTerminal(outputFD) {
 		return fmt.Errorf("run view --in-place in an interactive terminal")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	old, err := term.MakeRaw(fd)
+	restore, err := prepareTerminal(os.Stdin, os.Stdout)
 	if err != nil {
 		return err
 	}
@@ -293,14 +268,14 @@ func viewWithOpener(o options, initial []byte, fonts *fontSet, openURL func(cont
 			deleteImage(os.Stdout, id)
 		}
 		fmt.Fprint(os.Stdout, viewerInputDisable, "\x1b[?25h\x1b[0m\x1b[?1049l")
-		term.Restore(fd, old)
+		restore()
 	}()
 	fmt.Fprint(os.Stdout, "\x1b[?1049h\x1b[?25l\x1b[2J", viewerInputEnable)
 	fmt.Fprintf(os.Stdout, "\x1b_Ga=q,i=%d,s=1,v=1,f=24;AAAA\x1b\\", graphicsQueryID)
 	if o.theme == "terminal" {
 		fmt.Fprint(os.Stdout, terminalColorQuery)
 	}
-	decoder := &inputDecoder{}
+	readInput := terminalInput(os.Stdin, &inputDecoder{})
 	var links linkInput
 	colors := paletteFor(o.theme)
 	fg, bg, accent := colors.fg, colors.bg, colors.accent
@@ -337,7 +312,7 @@ func viewWithOpener(o options, initial []byte, fonts *fontSet, openURL func(cont
 			return nil
 		default:
 		}
-		events, err := pollInput(fd, decoder, 50)
+		events, err := readInput(50)
 		if err != nil {
 			return err
 		}
@@ -358,9 +333,9 @@ func viewWithOpener(o options, initial []byte, fonts *fontSet, openURL func(cont
 		}
 	}
 	if !supported {
-		return fmt.Errorf("could not confirm Kitty Graphics Protocol support; run in Rex on macOS")
+		return fmt.Errorf("could not confirm Kitty Graphics Protocol support; use a compatible Rex terminal or use render to generate a PNG")
 	}
-	size, err := getSize(fd)
+	size, err := getSize(outputFD)
 	if err != nil {
 		return err
 	}
@@ -440,7 +415,7 @@ func viewWithOpener(o options, initial []byte, fonts *fontSet, openURL func(cont
 			}
 		default:
 		}
-		newSize, e := getSize(fd)
+		newSize, e := getSize(outputFD)
 		if e == nil && newSize != size {
 			size = newSize
 			needLayout = true
@@ -483,13 +458,13 @@ func viewWithOpener(o options, initial []byte, fonts *fontSet, openURL func(cont
 				return err
 			}
 			linkHelp := "Links:unavailable"
-			if links.capable() {
+			if terminalLinks && links.capable() {
 				linkHelp = "Cmd+click:open link"
 			}
-			fmt.Fprintf(os.Stdout, "\x1b[1;1H\x1b[2K%s\x1b[%d;1H\x1b[2K%s", terminalLine(filepathBase(o.file), size.cols), size.rows, terminalLine(fmt.Sprintf("%s  %d/%d  q:quit r:reload %s", status, offset, max(0, doc.height-bodyHeight), linkHelp), size.cols))
+			fmt.Fprintf(os.Stdout, "\x1b[1;1H\x1b[2K%s\x1b[%d;1H\x1b[2K%s", terminalLine(filepath.Base(o.file), size.cols), size.rows, terminalLine(fmt.Sprintf("%s  %d/%d  q:quit r:reload %s", status, offset, max(0, doc.height-bodyHeight), linkHelp), size.cols))
 			dirty = false
 			if !ready {
-				if err = reportReady(); err != nil {
+				if err = o.pane.reportReady(); err != nil {
 					return err
 				}
 				ready = true
@@ -500,7 +475,7 @@ func viewWithOpener(o options, initial []byte, fonts *fontSet, openURL func(cont
 				return err
 			}
 		}
-		events, err := pollInput(fd, decoder, 40)
+		events, err := readInput(40)
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -517,8 +492,8 @@ func viewWithOpener(o options, initial []byte, fonts *fontSet, openURL func(cont
 			case "mouse":
 				// Do not hit-test a layout or scroll position that has not been
 				// painted yet, or a click queued across a terminal resize.
-				currentSize, sizeErr := getSize(fd)
-				if dirty || needLayout || opening || sizeErr != nil || currentSize != size {
+				currentSize, sizeErr := getSize(outputFD)
+				if !terminalLinks || dirty || needLayout || opening || sizeErr != nil || currentSize != size {
 					links.cancel()
 					continue
 				}
@@ -563,10 +538,4 @@ func viewWithOpener(o options, initial []byte, fonts *fontSet, openURL func(cont
 			}
 		}
 	}
-}
-func filepathBase(path string) string {
-	// filepath.Base is deliberately only used for a display label; identity
-	// and file reads always retain the normalized absolute path.
-	idx := strings.LastIndexByte(path, '/')
-	return safeText(path[idx+1:])
 }

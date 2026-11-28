@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"unicode"
 
 	"golang.org/x/image/font"
@@ -33,6 +34,17 @@ type fontPaths struct{ body, bold, japanese, japaneseBold []string }
 // The primary font order matches rexpad: static SF Pro Text, Inter, then
 // embedded Go fonts. Japanese fonts supplement missing glyphs, not this order.
 func defaultFontPaths(home string) fontPaths {
+	if runtime.GOOS == "windows" {
+		root := os.Getenv("SystemRoot")
+		if !filepath.IsAbs(root) {
+			return fontPaths{}
+		}
+		dir := filepath.Join(root, "Fonts")
+		return fontPaths{
+			japanese:     []string{filepath.Join(dir, "meiryo.ttc"), filepath.Join(dir, "YuGothR.ttc"), filepath.Join(dir, "msgothic.ttc")},
+			japaneseBold: []string{filepath.Join(dir, "meiryob.ttc"), filepath.Join(dir, "YuGothB.ttc")},
+		}
+	}
 	return fontPaths{
 		body: []string{
 			"/Library/Fonts/SF-Pro-Text-Regular.otf",
@@ -145,13 +157,17 @@ func japaneseFont(candidates []string) *sfnt.Font {
 	return nil
 }
 func loadFonts(bodyPath, boldPath string) (*fontSet, error) {
+	return loadFontsWithPreferences(bodyPath, boldPath, os.Getenv(fontEnv), os.Getenv(boldFontEnv))
+}
+
+func loadFontsWithPreferences(bodyPath, boldPath, bodyPref, boldPref string) (*fontSet, error) {
 	home, _ := os.UserHomeDir()
 	paths := defaultFontPaths(home)
-	body, bodyPath, err := preferredFont(bodyPath, os.Getenv(fontEnv), paths.body, goregular.TTF)
+	body, bodyPath, err := preferredFont(bodyPath, bodyPref, paths.body, goregular.TTF)
 	if err != nil {
 		return nil, fmt.Errorf("--font: %w", err)
 	}
-	bold, boldPath, err := preferredFont(boldPath, os.Getenv(boldFontEnv), paths.bold, gobold.TTF)
+	bold, boldPath, err := preferredFont(boldPath, boldPref, paths.bold, gobold.TTF)
 	if err != nil {
 		return nil, fmt.Errorf("--font-bold: %w", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -66,6 +67,9 @@ func TestScaleViewerHelper(t *testing.T) {
 }
 
 func TestScaleTerminalIntegration(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the Unix PTY API")
+	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is needed for the PTY integration test")

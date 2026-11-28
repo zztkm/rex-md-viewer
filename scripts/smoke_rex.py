@@ -10,13 +10,14 @@ import sys
 import tempfile
 import time
 
-BINARY = str(Path(sys.argv[1] if len(sys.argv) > 1 else "bin/rex-md-viewer").resolve())
-SESSION = os.environ["REX_SESSION"]
+DEFAULT_BINARY = "bin/rex-md-viewer.exe" if os.name == "nt" else "bin/rex-md-viewer"
+BINARY = str(Path(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_BINARY).resolve())
+SESSION = os.environ.get("REX_SESSION") or os.environ["REX_BLOCK"]
 
 
 def rex(*args):
     return subprocess.check_output(
-        ["rex", "-S", os.environ["REX_SERVER"], "--autostart=false", *args], text=True
+        ["rex", "-S", os.environ["REX_SERVER"], "--autostart=false", *args], encoding="utf-8", timeout=25
     )
 
 
@@ -28,11 +29,11 @@ def focused():
 with tempfile.TemporaryDirectory(prefix="rex-md-smoke-") as temp:
     file = Path(temp) / "日本語 ' ${x}; $(not-a-command).md"
     source = "# 日本語\n\n- [ ] 未完了\n- [~] 作業中\n- [x] 完了\n\n" + "日本語の本文と English **bold**.\n\n" * 1500
-    file.write_text(source)
+    file.write_text(source, encoding="utf-8")
     env = dict(os.environ, XDG_STATE_HOME=str(Path(temp) / "state home"))
 
     def viewer(*args):
-        return subprocess.check_output([BINARY, *args], env=env, text=True).strip()
+        return subprocess.check_output([BINARY, *args], env=env, encoding="utf-8", timeout=25).strip()
 
     before = focused()
     block = None
@@ -62,7 +63,7 @@ with tempfile.TemporaryDirectory(prefix="rex-md-smoke-") as temp:
         print("PASS scale 1.2 startup and reuse without changing scale")
         stamp = file.stat()
         start = time.monotonic()
-        file.write_text(source.replace("English", "Changed"))
+        file.write_text(source.replace("English", "Changed"), encoding="utf-8")
         os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
         content = wait_for(lambda c: "Updated " in c)
         elapsed = time.monotonic() - start
@@ -73,7 +74,7 @@ with tempfile.TemporaryDirectory(prefix="rex-md-smoke-") as temp:
         file.unlink()
         wait_for(lambda c: "Read error" in c)
         replacement = Path(temp) / "save.tmp"
-        replacement.write_text(source)
+        replacement.write_text(source, encoding="utf-8")
         replacement.replace(file)
         wait_for(lambda c: "Updated " in c)
         print("PASS scroll, deletion, atomic-save recovery")

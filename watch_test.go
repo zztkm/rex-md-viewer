@@ -135,12 +135,16 @@ func TestMonitorFollowsSymlinkPath(t *testing.T) {
 	a, b, link := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "link")
 	os.WriteFile(a, []byte("a"), 0600)
 	os.WriteFile(b, []byte("b"), 0600)
-	os.Symlink(a, link)
+	if err := os.Symlink(a, link); err != nil {
+		t.Skipf("cannot create symlinks: %v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m := startMonitor(ctx, link, []byte("a"))
 	os.Remove(link)
-	os.Symlink(b, link)
+	if err := os.Symlink(b, link); err != nil {
+		t.Fatal(err)
+	}
 	ev := awaitSnapshot(t, m)
 	if string(ev.data) != "b" {
 		t.Fatalf("%+v", ev)

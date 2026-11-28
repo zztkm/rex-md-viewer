@@ -11,11 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 type paneRecord struct {
@@ -36,6 +35,13 @@ type rexContext struct{ server, session, anchor, dir string }
 
 func stateDir() (string, error) {
 	base := os.Getenv("XDG_STATE_HOME")
+	if base == "" && runtime.GOOS == "windows" {
+		var err error
+		base, err = os.UserCacheDir()
+		if err != nil {
+			return "", err
+		}
+	}
 	if base == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -47,8 +53,12 @@ func stateDir() (string, error) {
 }
 func getRexContext() (rexContext, error) {
 	r := rexContext{server: os.Getenv("REX_SERVER"), session: os.Getenv("REX_SESSION"), anchor: os.Getenv("REX_BLOCK")}
-	if r.server == "" || r.session == "" || r.anchor == "" {
-		return r, fmt.Errorf("run inside Rex (REX_SERVER, REX_SESSION, and REX_BLOCK are required)")
+	if r.server == "" || r.anchor == "" {
+		return r, fmt.Errorf("run inside Rex (REX_SERVER and REX_BLOCK are required)")
+	}
+	if r.session == "" {
+		// Current Rex releases identify the session by its full block ID.
+		r.session = r.anchor
 	}
 	if _, err := exec.LookPath("rex"); err != nil {
 		return r, fmt.Errorf("rex CLI not found in PATH")
@@ -168,10 +178,11 @@ func managePane(file string, o options, hide bool, out io.Writer) error {
 		return err
 	}
 	defer lock.Close()
-	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+	unlock, err := lockPane(lock)
+	if err != nil {
 		return err
 	}
-	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+	defer unlock()
 	blocks, err := r.blocks()
 	if err != nil {
 		return err
@@ -251,12 +262,10 @@ func managePane(file string, o options, hide bool, out io.Writer) error {
 	if o.below {
 		direction = "below"
 	}
-	env, err := exec.LookPath("env")
-	if err != nil {
-		return err
-	}
-	args := []string{"split", "-s", r.session, "-b", r.anchor, "--split", direction, "--ratio", strconv.Itoa(o.ratio), "--focus=false", "--shell=none", "--label", "mdv:" + token, "--json", "--", env, "REX_MD_VIEWER_TOKEN=" + token, "XDG_STATE_HOME=" + filepath.Dir(r.dir), fontEnv + "=" + o.font, boldFontEnv + "=" + o.bold}
-	args = append(args, childArgs(self, o)...)
+	// Run the viewer directly: Windows has no POSIX env utility, and paths
+	// must stay separate arguments rather than going through a shell.
+	args := []string{"split", "-s", r.session, "-b", r.anchor, "--split", direction, "--ratio", strconv.Itoa(o.ratio), "--focus=false", "--shell=none", "--label", "mdv:" + token, "--json", "--", self, "_pane", token, r.dir}
+	args = append(args, childArgs(self, o)[1:]...)
 	pending, _ := json.Marshal(rec)
 	if err = atomicWrite(path, pending, 0600); err != nil {
 		return err
@@ -322,21 +331,12 @@ func (r rexContext) waitReady(rec paneRecord, out io.Writer) error {
 	return fmt.Errorf("could not confirm viewer startup (%s); check for errors with rex capture -s %s -b %s", rec.Block, r.session, rec.Block)
 }
 
-func reportReady() error {
-	token := os.Getenv("REX_MD_VIEWER_TOKEN")
-	if token == "" {
+type paneLaunch struct{ token, dir string }
+
+func (p paneLaunch) reportReady() error {
+	if p.token == "" {
 		return nil
 	}
-	if !validToken(token) {
-		return fmt.Errorf("invalid viewer startup token")
-	}
-	dir, err := stateDir()
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	data, _ := json.Marshal(paneReady{Block: os.Getenv("REX_BLOCK"), Token: token, PID: os.Getpid()})
-	return atomicWrite(readyPath(dir, token), data, 0600)
+	data, _ := json.Marshal(paneReady{Block: os.Getenv("REX_BLOCK"), Token: p.token, PID: os.Getpid()})
+	return atomicWrite(readyPath(p.dir, p.token), data, 0600)
 }

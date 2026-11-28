@@ -141,15 +141,6 @@ func TestRunForwardsResolvedEnvironmentFonts(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := readFakeState(t, statePath)
-	for _, want := range []string{fontEnv + "=" + body, boldFontEnv + "=" + bold} {
-		found := false
-		for _, arg := range state.SplitArgs {
-			found = found || arg == want
-		}
-		if !found {
-			t.Fatalf("missing resolved environment preference: %q", want)
-		}
-	}
 	for _, pair := range []struct{ flag, value string }{{"--font", body}, {"--font-bold", bold}} {
 		found := false
 		for i, arg := range state.SplitArgs {

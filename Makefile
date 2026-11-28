@@ -1,4 +1,4 @@
-BINARY := bin/rex-md-viewer
+BINARY := bin/rex-md-viewer$(shell go env GOEXE)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 .PHONY: build test check install clean smoke smoke-rex smoke-links-rex

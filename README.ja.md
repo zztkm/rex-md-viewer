@@ -9,14 +9,27 @@ Rex で Markdown ファイルをプレビューするためのツール。
 ビルドには Go 1.27 以降が必要です。
 表示には Kitty Graphics Protocol 対応の端末が必要で、分割表示には Rex と `rex` CLI を使用します。
 日本語を表示する場合は、日本語対応フォントも必要です。
-初期版の実機確認対象は macOS の Rex です。
+macOS と Windows の Rex に対応しています。
 ブラウザ、Web サーバー、Node.js は不要です。
 
 ```bash
 go install github.com/zztkm/rex-md-viewer@latest
 ```
 
-`go install` のインストール先（通常は `~/go/bin`）を `PATH` に追加してください。
+インストール先を `PATH` に追加してください。通常は macOS/Linux では `~/go/bin`、Windows では `%USERPROFILE%\go\bin` です。
+
+### Windows
+
+リポジトリから試す場合は、Rex 内の PowerShell で次を実行してください。
+
+```powershell
+go build -o .\bin\rex-md-viewer.exe .
+.\bin\rex-md-viewer.exe view .\testdata\sample.md
+.\bin\rex-md-viewer.exe hide .\testdata\sample.md
+```
+
+`view --in-place` も使えます。Kitty Graphics Protocol に対応しない端末では、Rex に切り替えるか、`render -o preview.png FILE` で PNG を生成してください。
+Windows ではリンクのクリックによるブラウザ起動には対応していません。
 
 ## Usage
 
@@ -95,7 +108,7 @@ SF Pro Text は `/Library/Fonts` と `~/Library/Fonts` の静的 OTF、Inter は
 相対パスは呼び出し元の作業ディレクトリを基準に解決し、分割先にも解決済みの設定を渡します。
 既存 Viewer のフォントを変更する場合は `hide` してから開き直してください。
 
-基本フォントで描けない文字は、Noto Sans JP、macOS のヒラギノ、Linux の Noto Sans CJK など、既知のパスの日本語フォントで文字ごとに補います。
+基本フォントで描けない文字は、Noto Sans JP、macOS のヒラギノ、Linux の Noto Sans CJK、Windows のメイリオや游ゴシックなど、既知のパスの日本語フォントで文字ごとに補います。
 漢字、ひらがな、カタカナを基本フォントでもフォールバックでも描けない場合は、設定方法を示してエラーにします。
 このため、同梱 Go フォントだけでも英語の文書は表示できますが、日本語の文書には日本語フォントが必要です。
 日本語フォントは同梱せず、Go Regular、Go Bold とコードの ASCII 文字用の Go Mono のみを同梱します。
